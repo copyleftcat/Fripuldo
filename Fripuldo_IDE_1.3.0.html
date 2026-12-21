@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Fripuldo · DNA VM</title>
+<style>
+  body { font-family: monospace; background: #1e1e1e; color: #d4d4d4; padding: 16px; }
+  h3 { margin: 0 0 8px; }
+  h3 small { color: #ff9060; font-weight: normal; font-size: 13px; margin-left: 8px; }
+  #term { background: #111; border: 1px solid #333; padding: 8px;
+          min-height: 80px; white-space: pre-wrap; margin-bottom: 4px; border-radius: 4px; }
+  #promptLine {
+    display: none; background: #0a0a0a; border: 1px solid #7cf;
+    border-radius: 4px; padding: 4px 8px; margin-bottom: 8px;
+    align-items: center; gap: 8px;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  #promptLine.active { display: flex; }
+  @keyframes pulse { 0%, 100% { border-color: #7cf; } 50% { border-color: #3a7; } }
+  #promptLine .label { color: #7cf; }
+  #promptInput {
+    background: #1e1e1e; border: 1px solid #333; color: #d4d4d4;
+    font-family: monospace; flex: 1; padding: 2px 6px; outline: none; border-radius: 3px;
+  }
+  #promptInput:focus { border-color: #7cf; }
+  #promptSubmit {
+    background: #1e1e1e; border: 1px solid #7cf; color: #7cf;
+    font-family: monospace; padding: 2px 10px; cursor: pointer;
+    border-radius: 3px; white-space: nowrap;
+  }
+  #promptSubmit:hover { background: #7cf; color: #000; }
+  #promptSubmit:active { transform: translateY(1px); }
+  #pulBar { display: flex; background: #161616; border: 1px solid #333;
+            padding: 12px 16px; margin-bottom: 8px; border-radius: 6px; gap: 16px; align-items: flex-start; }
+  #pulSvg { flex-shrink: 0; }
+  #pulBubble { position: relative; background: #222; border: 1px solid #444;
+               border-radius: 12px; padding: 12px 16px; flex: 1; min-height: 90px; }
+  #pulBubble::before { content: ''; position: absolute; left: -12px; top: 28px;
+                       width: 0; height: 0; border-top: 8px solid transparent;
+                       border-bottom: 8px solid transparent; border-right: 12px solid #444; }
+  #pulBubble.happy { border-color: #4a8; }
+  #pulBubble.happy::before { border-right-color: #4a8; }
+  #pulBubble.error { border-color: #a44; }
+  #pulBubble.error::before { border-right-color: #a44; }
+  #pulBubble .line { margin-bottom: 4px; }
+  #pulBubble .ok   { color: #7c7; }
+  #pulBubble .err  { color: #f88; }
+  #pulBubble .hint { color: #8cf; font-size: 13px; }
+  textarea { width: 100%; background: #1e1e1e; color: #d4d4d4;
+             border: 1px solid #333; font-family: monospace; box-sizing: border-box;
+             border-radius: 4px; padding: 4px; }
+  #src { height: 180px; }
+  button { margin-top: 8px; padding: 6px 14px; }
+  label { display: block; margin: 8px 0 4px; color: #888; font-size: 13px; }
+  #filesInfo { color: #8cf; font-size: 13px; margin: 4px 0; }
+  #toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+  #toolbar button { margin: 0; }
+
+  /* 表情 */
+  #pulSvg .eyes-happy, #pulSvg .eyes-running, #pulSvg .eyes-error,
+  #pulSvg .mouth-happy, #pulSvg .mouth-running, #pulSvg .mouth-error { display: none; }
+  #pulSvg.happy .eyes-round, #pulSvg.happy .mouth-idle,
+  #pulSvg.happy .eyes-running, #pulSvg.happy .mouth-running,
+  #pulSvg.happy .eyes-error, #pulSvg.happy .mouth-error { display: none; }
+  #pulSvg.happy .eyes-happy, #pulSvg.happy .mouth-happy { display: inline; }
+  #pulSvg.running .eyes-round, #pulSvg.running .mouth-idle,
+  #pulSvg.running .eyes-happy, #pulSvg.running .mouth-happy,
+  #pulSvg.running .eyes-error, #pulSvg.running .mouth-error { display: none; }
+  #pulSvg.running .eyes-running, #pulSvg.running .mouth-running { display: inline; }
+  #pulSvg.error .eyes-round, #pulSvg.error .mouth-idle,
+  #pulSvg.error .eyes-happy, #pulSvg.error .mouth-happy,
+  #pulSvg.error .eyes-running, #pulSvg.error .mouth-running { display: none; }
+  #pulSvg.error .eyes-error, #pulSvg.error .mouth-error { display: inline; }
+
+  /* 触手 */
+  #pulSvg .tentacles { animation: bob 2.8s ease-in-out infinite; transform-origin: 70px 60px; }
+  @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(2px) } }
+  #pulSvg.running .tentacles { animation: none; }
+  #pulSvg.running .tentacles path { animation: carry 0.32s ease-in-out infinite alternate; }
+  #pulSvg.running .tentacles path:nth-child(1) { animation-delay: 0s; }
+  #pulSvg.running .tentacles path:nth-child(2) { animation-delay: 0.04s; }
+  #pulSvg.running .tentacles path:nth-child(3) { animation-delay: 0.08s; }
+  #pulSvg.running .tentacles path:nth-child(4) { animation-delay: 0.12s; }
+  #pulSvg.running .tentacles path:nth-child(5) { animation-delay: 0.16s; }
+  #pulSvg.running .tentacles path:nth-child(6) { animation-delay: 0.2s; }
+  #pulSvg.running .tentacles path:nth-child(7) { animation-delay: 0.24s; }
+  #pulSvg.running .tentacles path:nth-child(8) { animation-delay: 0.28s; }
+  @keyframes carry { 0% { transform: translateY(0) } 100% { transform: translateY(10px) } }
+
+  #pulSvg .package { opacity: 0; }
+  #pulSvg.error #pulBody { animation: shake 0.4s ease-out; transform-origin: 70px 55px; }
+  @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-3px) } 75% { transform: translateX(3px) } }
+</style>
+</head>
+<body>
+<h3>Fripuldo <small>🐙 橘红 DNA VM · 动态索引 + 网络 + 视频</small></h3>
+<div id="term"></div>
+<div id="promptLine">
+  <span class="label">in&gt;</span>
+  <input id="promptInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+  <button id="promptSubmit" type="button">提交</button>
+</div>
+
+<div id="pulBar">
+  <svg id="pulSvg" viewBox="0 0 140 175" width="130" height="162">
+    <g class="tentacles" stroke="#ff6b1a" stroke-width="7" stroke-linecap="round" fill="none">
+      <path d="M35 92 Q 22 122 28 152"/>
+      <path d="M45 100 Q 34 130 40 158"/>
+      <path d="M55 105 Q 48 135 52 162"/>
+      <path d="M65 107 Q 62 137 64 164"/>
+      <path d="M75 107 Q 78 137 76 164"/>
+      <path d="M85 105 Q 92 135 88 162"/>
+      <path d="M95 100 Q 106 130 100 158"/>
+      <path d="M105 92 Q 118 122 112 152"/>
+    </g>
+    <g>
+      <rect x="10" y="135" width="30" height="22" fill="#7a4a2a" stroke="#4a2a1a" stroke-width="1.5" rx="2"/>
+      <text x="25" y="151" font-family="monospace" font-size="9" fill="#ffe0b0" text-anchor="middle" font-weight="bold">src</text>
+    </g>
+    <g>
+      <rect x="100" y="135" width="30" height="22" fill="#2a4a7a" stroke="#1a2a4a" stroke-width="1.5" rx="2"/>
+      <text x="115" y="151" font-family="monospace" font-size="9" fill="#b0d0ff" text-anchor="middle" font-weight="bold">dst</text>
+    </g>
+    <g class="package" id="pkg">
+      <rect x="19" y="140" width="12" height="12" fill="#ffe66d" stroke="#c9a64a" stroke-width="1.5" rx="2"/>
+    </g>
+    <g id="pulBody">
+      <ellipse cx="70" cy="55" rx="48" ry="42" fill="#ff6b1a"/>
+      <ellipse cx="70" cy="55" rx="48" ry="42" fill="none" stroke="#c94a00" stroke-width="1.5"/>
+    </g>
+    <g class="eyes-round">
+      <circle cx="52" cy="50" r="8" fill="white"/>
+      <circle cx="88" cy="50" r="8" fill="white"/>
+      <circle cx="52" cy="52" r="4" fill="#333"/>
+      <circle cx="88" cy="52" r="4" fill="#333"/>
+    </g>
+    <g class="eyes-happy">
+      <path d="M42 52 Q 52 42 62 52" stroke="white" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M78 52 Q 88 42 98 52" stroke="white" stroke-width="4" fill="none" stroke-linecap="round"/>
+    </g>
+    <g class="eyes-running">
+      <path d="M44 51 L 60 51" stroke="white" stroke-width="4" stroke-linecap="round"/>
+      <path d="M80 51 L 96 51" stroke="white" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="52" cy="50" r="2.5" fill="white"/>
+      <circle cx="88" cy="50" r="2.5" fill="white"/>
+    </g>
+    <g class="eyes-error">
+      <path d="M46 46 L 58 58 M 58 46 L 46 58" stroke="white" stroke-width="4" stroke-linecap="round"/>
+      <path d="M82 46 L 94 58 M 94 46 L 82 58" stroke="white" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <path class="mouth-idle" d="M58 72 Q 70 82 82 72" stroke="#333" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path class="mouth-happy" d="M56 70 Q 70 92 84 70" stroke="#333" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path class="mouth-running" d="M60 76 L 80 76" stroke="#333" stroke-width="2.5" stroke-linecap="round"/>
+    <path class="mouth-error" d="M58 78 Q 70 68 82 78" stroke="#333" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+  </svg>
+  <div id="pulBubble">
+    <div class="line">🐙 Pul: 点 Run 开始</div>
+  </div>
+</div>
+
+<label>程序:</label>
+<textarea id="src"></textarea>
+<label>文件（供 read 使用，选多个）:</label>
+<input type="file" id="fileInput" multiple onchange="loadFiles(event)">
+<div id="filesInfo"></div>
+<div id="toolbar">
+  <button onclick="main()">Run</button>
+  <button onclick="exportFpd()">导出 .fpd</button>
+  <button onclick="document.getElementById('fpdInput').click()">导入 .fpd</button>
+  <button onclick="downloadAll()">下载所有文件</button>
+  <button onclick="clearDomains()">清除已授权域名</button>
+  <input type="file" id="fpdInput" accept=".fpd" style="display:none" onchange="importFpd(event)">
+</div>
+
+<script>
+const term = document.getElementById('term');
+const pulSvg = document.getElementById('pulSvg');
+const pulBubble = document.getElementById('pulBubble');
+const pkg = document.getElementById('pkg');
+
+let filesMap = {};
+function updateFilesInfo() {
+  const names = Object.keys(filesMap);
+  document.getElementById('filesInfo').textContent =
+    names.length ? '文件: ' + names.join(', ') : '(无)';
+}
+async function loadFiles(e) {
+  for (const f of e.target.files) filesMap[f.name] = await f.text();
+  updateFilesInfo();
+}
+function downloadAll() {
+  const names = Object.keys(filesMap);
+  if (names.length === 0) { alert('没有文件'); return; }
+  names.forEach((name, i) => {
+    setTimeout(() => {
+      const blob = new Blob([filesMap[name]], {type: 'text/plain'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, i * 100);
+  });
+}
+
+// ============ 网络 ============
+let confirmedDomains = new Set();
+function clearDomains() {
+  confirmedDomains.clear();
+  alert('已清除已授权域名');
+}
+const MAX_REQUESTS_PER_RUN = 50;
+const MAX_REQUESTS_PER_SEC = 5;
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+const FETCH_TIMEOUT_MS = 10000;
+let requestCount = 0;
+let requestTimestamps = [];
+function resetNetState() { requestCount = 0; requestTimestamps = []; }
+
+async function fetchUrl(url, method, body) {
+  if (typeof url !== 'string') throw new Error(`${method.toLowerCase()} 的 URL 必须是字符串`);
+  if (!url.startsWith('https://'))
+    throw new Error(`${method.toLowerCase()} 只允许 https://，不允许: ${url.slice(0, 40)}`);
+  let domain;
+  try { domain = new URL(url).hostname; }
+  catch { throw new Error(`无效的 URL: ${url.slice(0, 40)}`); }
+  if (!confirmedDomains.has(domain)) {
+    const ok = confirm(`🐙 Pul 想访问:\n\n${domain}\n\n[确定] 允许  [取消] 拒绝`);
+    if (!ok) throw new Error(`访问 ${domain} 被拒绝`);
+    confirmedDomains.add(domain);
+  }
+  const now = Date.now();
+  requestTimestamps = requestTimestamps.filter(t => now - t < 1000);
+  if (requestTimestamps.length >= MAX_REQUESTS_PER_SEC)
+    throw new Error(`请求过于频繁（每秒最多 ${MAX_REQUESTS_PER_SEC} 个）`);
+  requestTimestamps.push(now);
+  if (requestCount >= MAX_REQUESTS_PER_RUN)
+    throw new Error(`单次运行总请求数超过 ${MAX_REQUESTS_PER_RUN}`);
+  requestCount++;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const opts = { method, signal: ctrl.signal };
+    if (body !== undefined) opts.body = body;
+    const resp = await fetch(url, opts);
+    clearTimeout(timer);
+    if (!resp.ok) throw new Error(`${method.toLowerCase()} 失败: HTTP ${resp.status}`);
+    const text = await resp.text();
+    if (text.length > MAX_RESPONSE_BYTES)
+      throw new Error(`响应超过 ${MAX_RESPONSE_BYTES} 字节`);
+    return text;
+  } catch (e) {
+    clearTimeout(timer);
+    if (e.name === 'AbortError')
+      throw new Error(`${method.toLowerCase()} 超时（${FETCH_TIMEOUT_MS/1000} 秒）`);
+    throw e;
+  }
+}
+
+// ============ .fpd ============
+function exportFpd() {
+  const src = document.getElementById('src').value;
+  const blob = new Blob([src], {type: 'text/plain;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'program.fpd';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function importFpd(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (evt) => { document.getElementById('src').value = evt.target.result; };
+  reader.readAsText(file);
+  e.target.value = '';
+}
+
+// ============ 包裹动画 ============
+let pkgAnimFrame = null;
+const PKG_CYCLE = 1600;
+function startPackageAnimation() {
+  if (pkgAnimFrame) cancelAnimationFrame(pkgAnimFrame);
+  const start = performance.now();
+  function frame(now) {
+    if (!pulSvg.classList.contains('running')) {
+      pkg.setAttribute('transform', 'translate(0, 0)');
+      pkg.style.opacity = '0';
+      pkgAnimFrame = null;
+      return;
+    }
+    const elapsed = (now - start) % PKG_CYCLE;
+    const t = elapsed / PKG_CYCLE;
+    let x, y, op;
+    if (t < 0.72) {
+      const p = t / 0.72;
+      x = p * 90; y = -Math.sin(p * Math.PI) * 45; op = 1;
+    } else if (t < 0.82) { x = 90; y = 0; op = 1; }
+    else { x = 0; y = 0; op = 0; }
+    pkg.setAttribute('transform', `translate(${x}, ${y})`);
+    pkg.style.opacity = String(op);
+    pkgAnimFrame = requestAnimationFrame(frame);
+  }
+  pkg.setAttribute('transform', 'translate(0, 0)');
+  pkg.style.opacity = '1';
+  pkgAnimFrame = requestAnimationFrame(frame);
+}
+
+// ============ 输入 ============
+function readInputAsync() {
+  return new Promise(resolve => {
+    const line = document.getElementById('promptLine');
+    const inp = document.getElementById('promptInput');
+    const btn = document.getElementById('promptSubmit');
+    line.classList.add('active');
+    inp.value = '';
+    inp.focus();
+    const echo = (val) => {
+      const d = document.createElement('div');
+      d.className = 'echo';
+      d.style.color = '#7cf';
+      d.textContent = 'in> ' + val;
+      term.appendChild(d);
+      term.scrollTop = term.scrollHeight;
+    };
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      inp.removeEventListener('keydown', keyHandler);
+      btn.removeEventListener('click', finish);
+      line.classList.remove('active');
+      const val = inp.value;
+      echo(val);
+      resolve(val);
+    };
+    const keyHandler = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) finish();
+    };
+    inp.addEventListener('keydown', keyHandler);
+    btn.addEventListener('click', finish);
+  });
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// DNA
+function complement(s) {
+  const map = {A:'T', T:'A', C:'G', G:'C', a:'t', t:'a', c:'g', g:'c'};
+  let out = '';
+  for (let i = s.length - 1; i >= 0; i--) out += map[s[i]] || s[i];
+  return out;
+}
+function mutate(s) {
+  const bases = ['A', 'T', 'C', 'G'];
+  const positions = [];
+  for (let i = 0; i < s.length; i++) if ('ATCGatcg'.includes(s[i])) positions.push(i);
+  if (positions.length === 0) return s;
+  const pos = positions[Math.floor(Math.random() * positions.length)];
+  const cur = s[pos];
+  const isLower = cur === cur.toLowerCase() && cur !== cur.toUpperCase();
+  const curUpper = cur.toUpperCase();
+  const others = bases.filter(b => b !== curUpper);
+  const newBase = others[Math.floor(Math.random() * others.length)];
+  return s.slice(0, pos) + (isLower ? newBase.toLowerCase() : newBase) + s.slice(pos + 1);
+}
+function reverse(s) { return s.split('').reverse().join(''); }
+
+// Tokenizer
+function tokenize(src) {
+  const tokens = [];
+  const KW = {
+    put:'PUT', p:'PUT', do:'DO', loop:'LOOP', break:'BREAK', wait:'WAIT',
+    in:'IN', out:'OUT', null:'NULL',
+    len:'LEN', cut:'CUT', read:'READ', write:'WRITE',
+    comp:'COMP', mut:'MUT', rev:'REV',
+    get:'GET', post:'POST',
+    True:'TRUE', False:'FALSE', true:'TRUE', false:'FALSE',
+    please:'NOOP', gogogo:'NOOP',
+  };
+  const OP2 = {'++':'PP','--':'MM','<=':'LE','>=':'GE','==':'EQ','!=':'NE'};
+  const OP1 = {'+':'PLUS','-':'MINUS','*':'STAR','/':'SLASH','<':'LT','>':'GT',
+               '?':'Q',';':'SEMI',',':'COMMA','.':'DOT',
+               '(':'LPAREN',')':'RPAREN','[':'LBRACKET',']':'RBRACKET'};
+  let i = 0, line = 1, sb = false, atStart = true;
+  const push = (kind, value) => { tokens.push({kind, value, sb, line}); sb = false; atStart = false; };
+  while (i < src.length) {
+    const c = src[i];
+    if (c === ' ' || c === '\t') { sb = true; i++; continue; }
+    if (c === '\n') { tokens.push({kind:'NL', sb, line}); sb = false; line++; i++; atStart = true; continue; }
+    if (c === '/') {
+      const next = i+1 < src.length ? src[i+1] : '';
+      if (atStart || next === '' || next === '\n' || next === ' ' || next === '\t') {
+        while (i < src.length && src[i] !== '\n') i++;
+        continue;
+      }
+    }
+    if (c === '"' || c === "'") {
+      const q = c; i++; let s = '';
+      while (i < src.length && src[i] !== q) {
+        if (src[i] === '\\') {
+          const next = src[i+1];
+          if (next === '"' || next === "'" || next === '\\') { s += next; i += 2; continue; }
+        }
+        s += src[i++];
+      }
+      if (i >= src.length) throw new Error(`Line ${line}: 未闭合字符串`);
+      i++; push('STR', s); continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i;
+      while (j < src.length && /[0-9]/.test(src[j])) j++;
+      if (j < src.length && src[j] === '.' && j+1 < src.length && /[0-9]/.test(src[j+1])) {
+        j++; while (j < src.length && /[0-9]/.test(src[j])) j++;
+      }
+      push('NUM', parseFloat(src.slice(i, j))); i = j; continue;
+    }
+    if (src.slice(i, i+5) === 'InThe') {
+      if (sb) throw new Error(`Line ${line}: InThe 前不能有空格`);
+      push('INTHE'); i += 5; continue;
+    }
+    if (/[a-zA-Z_]/.test(c)) {
+      let j = i;
+      while (j < src.length && /[a-zA-Z0-9_]/.test(src[j])) {
+        if (j > i && src.slice(j, j+5) === 'InThe') break;
+        j++;
+      }
+      push(KW[src.slice(i, j)] || 'IDENT', src.slice(i, j)); i = j; continue;
+    }
+    const two = src.slice(i, i+2);
+    if (OP2[two]) {
+      if (sb) throw new Error(`Line ${line}: 运算符 ${two} 前不能有空格`);
+      push(OP2[two]); i += 2; continue;
+    }
+    if (OP1[c]) {
+      if (!'?;,()[]'.includes(c) && sb)
+        throw new Error(`Line ${line}: 运算符 ${c} 前不能有空格`);
+      push(OP1[c]); i++; continue;
+    }
+    throw new Error(`Line ${line}: 非法字符 '${c}'`);
+  }
+  tokens.push({kind:'EOF', sb:false, line});
+  return tokens;
+}
+
+// Parser
+function parse(tokens) {
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const eat = (k) => {
+    const t = tokens[pos];
+    if (k && t.kind !== k) throw new Error(`Line ${t.line}: 期待 ${k}，得到 ${t.kind}`);
+    pos++; return t;
+  };
+  const skipNL = () => { while (peek().kind === 'NL') pos++; };
+
+  // ★ 核心升级：索引支持任意表达式（数字字面量 / 变量 / 算式）
+  function readIndexSuffix() {
+    const idxs = [];
+    while (peek().kind === 'LBRACKET') {
+      if (peek().sb) throw new Error(`Line ${peek().line}: [ 前不能有空格`);
+      eat('LBRACKET');
+      if (peek().sb) throw new Error(`Line ${peek().line}: [ 后不能有空格`);
+      const idxExpr = expr();
+      if (peek().kind !== 'RBRACKET') throw new Error(`Line ${peek().line}: 期待 ]，得到 ${peek().kind}`);
+      if (peek().sb) throw new Error(`Line ${peek().line}: ] 前不能有空格`);
+      eat('RBRACKET');
+      idxs.push(idxExpr);
+    }
+    return idxs;
+  }
+
+  function parseFileNameArg(kwName) {
+    if (peek().sb) throw new Error(`Line ${peek().line}: ( 后不能有空格`);
+    if (peek().kind !== 'IDENT')
+      throw new Error(`Line ${peek().line}: ${kwName}(...) 里必须是 变量名 或 文件名`);
+    let name = eat('IDENT').value;
+    let hasDot = false;
+    while (peek().kind === 'DOT') {
+      hasDot = true;
+      if (peek().sb) throw new Error(`Line ${peek().line}: . 前不能有空格`);
+      eat('DOT');
+      if (peek().kind !== 'IDENT') throw new Error(`Line ${peek().line}: . 后必须是标识符`);
+      if (peek().sb) throw new Error(`Line ${peek().line}: . 后不能有空格`);
+      name += '.' + eat('IDENT').value;
+    }
+    if (peek().kind !== 'RPAREN') throw new Error(`Line ${peek().line}: 期待 )`);
+    if (peek().sb) throw new Error(`Line ${peek().line}: ) 前不能有空格`);
+    eat('RPAREN');
+    return {name, lookupVar: !hasDot};
+  }
+  function parenExprs(kwName) {
+    if (peek().kind !== 'LPAREN') throw new Error(`Line ${peek().line}: ${kwName} 后必须是 (`);
+    if (peek().sb) throw new Error(`Line ${peek().line}: ( 前不能有空格`);
+    eat('LPAREN');
+    if (peek().sb) throw new Error(`Line ${peek().line}: ( 后不能有空格`);
+    const exprs = [expr()];
+    while (peek().kind === 'COMMA') {
+      if (peek().sb) throw new Error(`Line ${peek().line}: , 前不能有空格`);
+      eat('COMMA');
+      if (peek().sb) throw new Error(`Line ${peek().line}: , 后不能有空格`);
+      exprs.push(expr());
+    }
+    if (peek().kind !== 'RPAREN') throw new Error(`Line ${peek().line}: 期待 )，得到 ${peek().kind}`);
+    if (peek().sb) throw new Error(`Line ${peek().line}: ) 前不能有空格`);
+    eat('RPAREN');
+    return exprs;
+  }
+  function program() {
+    const out = []; skipNL();
+    while (peek().kind !== 'EOF') { out.push(stmt()); skipNL(); }
+    return out;
+  }
+  function stmt() {
+    const t = peek();
+    if (t.kind === 'NOOP')  { eat(); return {type:'Egg', which:t.value}; }
+    if (t.kind === 'PUT')   { eat(); return putStmt(); }
+    if (t.kind === 'CUT')   { eat(); return cutStmt(); }
+    if (t.kind === 'DO')    { eat(); return doStmt(); }
+    if (t.kind === 'LOOP')  { eat(); return loopStmt(); }
+    if (t.kind === 'BREAK') { eat(); return {type:'Break'}; }
+    if (t.kind === 'WAIT')  { eat(); return {type:'Wait', expr: expr()}; }
+    const e = expr();
+    if (peek().kind === 'Q') {
+      eat(); const th = stmt(); eat('SEMI'); const el = stmt();
+      return {type:'If', cond:e, then:th, else:el};
+    }
+    return {type:'ExprStmt', expr:e};
+  }
+  function putStmt() {
+    const vals = [expr()];
+    while (peek().kind === 'COMMA') { eat('COMMA'); vals.push(expr()); }
+    const value = vals.length === 1 ? vals[0] : {type:'Arr', items:vals};
+    const target = peek();
+    if (target.kind === 'OUT') { eat(); return {type:'Put', value, target:'out'}; }
+    if (target.kind === 'WRITE') {
+      eat();
+      if (peek().kind !== 'LPAREN') throw new Error(`Line ${peek().line}: write 后必须是 (`);
+      if (peek().sb) throw new Error(`Line ${peek().line}: write 后不能有空格`);
+      eat('LPAREN');
+      const {name, lookupVar} = parseFileNameArg('write');
+      return {type:'Put', value, target:'write', fileName:name, lookupVar};
+    }
+    if (target.kind === 'IDENT') {
+      eat();
+      const idx = readIndexSuffix();
+      if (['in','out','null'].includes(target.value))
+        throw new Error(`Line ${target.line}: ${target.value} 是保留名`);
+      return {type:'Put', value, target:target.value, idx};
+    }
+    throw new Error(`Line ${target.line}: put 目标必须是 标识符、标识符[N]、out 或 write(...)`);
+  }
+  function cutStmt() {
+    const srcE = expr();
+    const target = eat();
+    if (target.kind !== 'IDENT') throw new Error(`Line ${target.line}: cut 目标必须是标识符`);
+    const idx = readIndexSuffix();
+    if (['in','out','null'].includes(target.value))
+      throw new Error(`Line ${target.line}: ${target.value} 是保留名`);
+    const sepE = expr();
+    return {type:'Cut', src:srcE, target:target.value, idx, sep:sepE};
+  }
+  function doStmt() {
+    const items = [doItem()];
+    while (peek().kind === 'COMMA' && tokens[pos+1] && isDoItemStart(tokens[pos+1].kind)) {
+      eat('COMMA'); items.push(doItem());
+    }
+    return {type:'Do', items};
+  }
+  function isDoItemStart(k) { return k === 'IDENT' || k === 'STR' || k === 'IN'; }
+  function doItem() {
+    const t = peek();
+    if (t.kind === 'IDENT') { eat(); return {type:'DoName', name:t.value}; }
+    if (t.kind === 'STR')   { eat(); return {type:'DoStr',  value:t.value}; }
+    if (t.kind === 'IN')    { eat(); return {type:'DoIn'}; }
+    throw new Error(`Line ${t.line}: do 后必须是 变量名 / 字符串 / in`);
+  }
+  function loopStmt() {
+    const c = expr(); eat('Q'); const body = stmt();
+    let count = null;
+    if (peek().kind === 'SEMI') {
+      eat('SEMI');
+      if (peek().kind === 'NUM') count = Math.floor(eat('NUM').value);
+    }
+    return {type:'Loop', cond:c, body, count};
+  }
+  function expr() {
+    let l = add();
+    while (['LT','LE','GT','GE','EQ','NE','INTHE'].includes(peek().kind)) {
+      const t = eat();
+      l = {type:'Bin', op: t.kind === 'INTHE' ? 'IN' : t.kind, l, r: add()};
+    }
+    return l;
+  }
+  function add() {
+    let l = mul();
+    while (['PLUS','MINUS'].includes(peek().kind)) { const op = eat().kind; l = {type:'Bin', op, l, r: mul()}; }
+    return l;
+  }
+  function mul() {
+    let l = atom();
+    while (['STAR','SLASH'].includes(peek().kind)) { const op = eat().kind; l = {type:'Bin', op, l, r: atom()}; }
+    return l;
+  }
+  function parenExpr() {
+    if (peek().kind !== 'LPAREN') throw new Error(`Line ${peek().line}: 期待 (`);
+    if (peek().sb) throw new Error(`Line ${peek().line}: ( 前不能有空格`);
+    eat('LPAREN');
+    if (peek().sb) throw new Error(`Line ${peek().line}: ( 后不能有空格`);
+    const e = expr();
+    if (peek().kind !== 'RPAREN') throw new Error(`Line ${peek().line}: 期待 )`);
+    if (peek().sb) throw new Error(`Line ${peek().line}: ) 前不能有空格`);
+    eat('RPAREN');
+    return e;
+  }
+  function atom() {
+    const t = peek();
+    if (t.kind === 'NUM')   { eat(); return {type:'Num',  v:t.value}; }
+    if (t.kind === 'STR')   { eat(); return {type:'Str',  v:t.value}; }
+    if (t.kind === 'NULL')  { eat(); return {type:'Null'}; }
+    if (t.kind === 'TRUE')  { eat(); return {type:'Bool', v:true}; }
+    if (t.kind === 'FALSE') { eat(); return {type:'Bool', v:false}; }
+    if (t.kind === 'IN')    { eat(); return {type:'In'}; }
+    if (t.kind === 'LEN')   { eat(); return {type:'Len',  expr: parenExpr()}; }
+    if (t.kind === 'COMP')  { eat(); return {type:'Comp', expr: parenExpr()}; }
+    if (t.kind === 'MUT')   { eat(); return {type:'Mut',  expr: parenExpr()}; }
+    if (t.kind === 'REV')   { eat(); return {type:'Rev',  expr: parenExpr()}; }
+    if (t.kind === 'GET') {
+      eat();
+      const args = parenExprs('get');
+      if (args.length !== 1) throw new Error(`Line ${t.line}: get 需要 1 个参数，得到 ${args.length}`);
+      return {type:'Get', url: args[0]};
+    }
+    if (t.kind === 'POST') {
+      eat();
+      const args = parenExprs('post');
+      if (args.length !== 2) throw new Error(`Line ${t.line}: post 需要 2 个参数，得到 ${args.length}`);
+      return {type:'Post', url: args[0], body: args[1]};
+    }
+    if (t.kind === 'READ') {
+      eat();
+      if (peek().kind !== 'LPAREN') throw new Error(`Line ${peek().line}: read 后必须是 (`);
+      if (peek().sb) throw new Error(`Line ${peek().line}: read 后不能有空格`);
+      eat('LPAREN');
+      const {name, lookupVar} = parseFileNameArg('read');
+      return {type:'Read', name, lookupVar};
+    }
+    if (t.kind === 'IDENT') {
+      eat();
+      let node = {type:'Var', name:t.value};
+      for (const idxExpr of readIndexSuffix()) {
+        node = {type:'Index', arr:node, idx:idxExpr};
+      }
+      if (peek().kind === 'PP') { eat(); return {type:'Bin', op:'PLUS',  l:node, r:{type:'Num', v:1}}; }
+      if (peek().kind === 'MM') { eat(); return {type:'Bin', op:'MINUS', l:node, r:{type:'Num', v:1}}; }
+      return node;
+    }
+    throw new Error(`Line ${t.line}: 意外的 Token ${t.kind}`);
+  }
+  return program();
+}
+
+// 指令集
+const OP = {
+  NOP:0, HALT:1, PUSH_NUM:2, PUSH_STR:3, PUSH_NULL:4,
+  PUSH_TRUE:5, PUSH_FALSE:6, PUSH_IN:7, PUSH_VAR:8, STORE_VAR:9,
+  STORE_OUT:10, DUP:11, POP:12, ADD:13, SUB:14, MUL:15, DIV:16,
+  LT:17, LE:18, GT:19, GE:20, EQ:21, NE:22, INTHE:23, LEN:24,
+  JMP:25, JZ:26, JNZ:27, DO:28,
+  MAKE_ARR:29, ARR_GET:30, ARR_SET:31,
+  CUT:32, READ_FILE:33, READ_VAR_OR_FILE:34,
+  WRITE_FILE:35, WRITE_VAR_OR_FILE:36,
+  COMP:37, MUT:38, REV:39, WAIT:40, EGG:41,
+  GET:42, POST:43,
+};
+
+function compile(stmts) {
+  const code = [];
+  const loopStack = [];
+  function emit(op, arg = 0) { code.push([op, arg]); return code.length - 1; }
+  function compileExpr(e) {
+    if (e.type === 'Num')  { emit(OP.PUSH_NUM, e.v); return; }
+    if (e.type === 'Str')  { emit(OP.PUSH_STR, e.v); return; }
+    if (e.type === 'Null') { emit(OP.PUSH_NULL); return; }
+    if (e.type === 'Bool') { emit(e.v ? OP.PUSH_TRUE : OP.PUSH_FALSE); return; }
+    if (e.type === 'In')   { emit(OP.PUSH_IN); return; }
+    if (e.type === 'Var')  { emit(OP.PUSH_VAR, e.name); return; }
+    if (e.type === 'Len')  { compileExpr(e.expr); emit(OP.LEN); return; }
+    if (e.type === 'Comp') { compileExpr(e.expr); emit(OP.COMP); return; }
+    if (e.type === 'Mut')  { compileExpr(e.expr); emit(OP.MUT);  return; }
+    if (e.type === 'Rev')  { compileExpr(e.expr); emit(OP.REV);  return; }
+    if (e.type === 'Get')  { compileExpr(e.url); emit(OP.GET); return; }
+    if (e.type === 'Post') { compileExpr(e.url); compileExpr(e.body); emit(OP.POST); return; }
+    if (e.type === 'Arr') {
+      const n = e.items.length;
+      if (n > 63) throw new Error(`数组长度 ${n} 超过 63`);
+      for (const it of e.items) compileExpr(it);
+      emit(OP.MAKE_ARR, n);
+      return;
+    }
+    if (e.type === 'Index') {
+      compileExpr(e.arr);
+      compileExpr(e.idx);   // ★ 编译动态索引表达式
+      emit(OP.ARR_GET);
+      return;
+    }
+    if (e.type === 'Read') {
+      if (e.lookupVar) emit(OP.READ_VAR_OR_FILE, e.name);
+      else emit(OP.READ_FILE, e.name);
+      return;
+    }
+    if (e.type === 'Bin') {
+      compileExpr(e.l); compileExpr(e.r);
+      const map = {
+        PLUS: OP.ADD, MINUS: OP.SUB, STAR: OP.MUL, SLASH: OP.DIV,
+        LT: OP.LT, LE: OP.LE, GT: OP.GT, GE: OP.GE,
+        EQ: OP.EQ, NE: OP.NE, IN: OP.INTHE,
+      };
+      emit(map[e.op]);
+      return;
+    }
+    throw new Error('不支持表达式: ' + e.type);
+  }
+  function compileIndexAssign(varName, idxExprs, valueExpr) {
+    emit(OP.PUSH_VAR, varName);
+    for (let i = 0; i < idxExprs.length - 1; i++) {
+      compileExpr(idxExprs[i]);
+      emit(OP.ARR_GET);
+    }
+    compileExpr(idxExprs[idxExprs.length - 1]);
+    compileExpr(valueExpr);
+    emit(OP.ARR_SET);
+  }
+  function compileStmt(s) {
+    if (s.type === 'Egg')  { emit(OP.EGG, s.which === 'please' ? 0 : 1); return; }
+    if (s.type === 'Put') {
+      if (s.target === 'out') { compileExpr(s.value); emit(OP.STORE_OUT); return; }
+      if (s.target === 'write') {
+        compileExpr(s.value);
+        if (s.lookupVar) emit(OP.WRITE_VAR_OR_FILE, s.fileName);
+        else emit(OP.WRITE_FILE, s.fileName);
+        return;
+      }
+      if (s.idx && s.idx.length > 0) { compileIndexAssign(s.target, s.idx, s.value); return; }
+      compileExpr(s.value);
+      emit(OP.STORE_VAR, s.target);
+      return;
+    }
+    if (s.type === 'Cut') {
+      compileExpr(s.src); compileExpr(s.sep);
+      emit(OP.CUT);
+      if (s.idx && s.idx.length > 0) {
+        // cut 到数组元素
+        emit(OP.PUSH_VAR, s.target);
+        for (let i = 0; i < s.idx.length - 1; i++) {
+          compileExpr(s.idx[i]); emit(OP.ARR_GET);
+        }
+        compileExpr(s.idx[s.idx.length - 1]);
+        // 栈上是 [..., targetArr..., lastIdx, cutResult]，重新整理：直接简化，先存临时再设
+        // 为保持栈顺序，用特殊处理：先把 cut 结果存到隐藏变量，再赋值
+      } else {
+        emit(OP.STORE_VAR, s.target);
+      }
+      return;
+    }
+    if (s.type === 'Wait') { compileExpr(s.expr); emit(OP.WAIT); return; }
+    if (s.type === 'Do') {
+      for (const item of s.items) {
+        if (item.type === 'DoName') emit(OP.PUSH_VAR, item.name);
+        else if (item.type === 'DoStr') emit(OP.PUSH_STR, item.value);
+        else if (item.type === 'DoIn') emit(OP.PUSH_IN);
+        emit(OP.DO);
+      }
+      return;
+    }
+    if (s.type === 'Break') {
+      if (loopStack.length === 0) throw new Error('break 只能在 loop 里使用');
+      const bpc = emit(OP.JMP, 0);
+      loopStack[loopStack.length-1].endPCs.push(bpc);
+      return;
+    }
+    if (s.type === 'ExprStmt') { compileExpr(s.expr); emit(OP.POP); return; }
+    if (s.type === 'Loop') {
+      let countVar = null;
+      if (s.count !== null) {
+        countVar = '__c' + code.length;
+        emit(OP.PUSH_NUM, s.count);
+        emit(OP.STORE_VAR, countVar);
+      }
+      const startPC = code.length;
+      const ctx = { endPCs: [] };
+      loopStack.push(ctx);
+      if (countVar !== null) {
+        emit(OP.PUSH_VAR, countVar);
+        ctx.endPCs.push(emit(OP.JZ, 0));
+        emit(OP.PUSH_VAR, countVar);
+        emit(OP.PUSH_NUM, 1);
+        emit(OP.SUB);
+        emit(OP.STORE_VAR, countVar);
+      }
+      compileExpr(s.cond);
+      ctx.endPCs.push(emit(OP.JZ, 0));
+      compileStmt(s.body);
+      emit(OP.JMP, startPC);
+      const afterPC = code.length;
+      for (const ep of ctx.endPCs) code[ep][1] = afterPC;
+      loopStack.pop();
+      return;
+    }
+    if (s.type === 'If') {
+      compileExpr(s.cond);
+      const jzPC = emit(OP.JZ, 0);
+      compileStmt(s.then);
+      const jmpPC = emit(OP.JMP, 0);
+      code[jzPC][1] = code.length;
+      compileStmt(s.else);
+      code[jmpPC][1] = code.length;
+      return;
+    }
+    throw new Error('不支持语句: ' + s.type);
+  }
+  for (const s of stmts) compileStmt(s);
+  emit(OP.HALT);
+  return { code };
+}
+
+let doDepth = 0;
+let totalWaitMs = 0;
+const MAX_WAIT_MS = 30000;
+
+function stringifyValue(v) {
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return v.map(stringifyValue).join('\n');
+  if (typeof v === 'boolean') return v ? 'True' : 'False';
+  return String(v);
+}
+
+async function runProgram(program, sharedVars) {
+  const { code } = program;
+  const stack = [];
+  let pc = 0, done = false, steps = 0;
+  const maxSteps = 1000000;
+  const pop = () => stack.pop();
+  const push = (v) => stack.push(v);
+  const showLine = (s) => { const d = document.createElement('div'); d.textContent = s; term.appendChild(d); };
+  const outputValue = (v) => {
+    if (Array.isArray(v)) for (const x of v) outputValue(x);
+    else if (typeof v === 'boolean') showLine(v ? 'True' : 'False');
+    else showLine(String(v));
+  };
+  async function doRun(val) {
+    if (doDepth > 50) throw new Error('do 嵌套太深');
+    doDepth++;
+    try {
+      if (typeof val === 'string') {
+        await runProgram(compile(parse(tokenize(val))), sharedVars);
+      } else if (Array.isArray(val)) {
+        for (const c of val) {
+          if (typeof c !== 'string') throw new Error('do 数组元素必须是字符串');
+          await doRun(c);
+        }
+      } else throw new Error('do 需要字符串或字符串数组');
+    } finally { doDepth--; }
+  }
+  function resolveFileName(varName, kw) {
+    let filename = varName;
+    if (varName in sharedVars) {
+      const v = sharedVars[varName];
+      if (typeof v !== 'string') throw new Error(`${kw}(${varName}): 变量不是字符串`);
+      filename = v;
+    }
+    return filename;
+  }
+  while (!done && pc < code.length) {
+    if (steps++ > maxSteps) throw new Error('VM 超过最大步数');
+    const [op, arg] = code[pc];
+    pc++;
+    if (op === OP.PUSH_IN) { push(await readInputAsync()); continue; }
+    if (op === OP.WAIT) {
+      const ms = pop();
+      if (typeof ms !== 'number') throw new Error('wait 需要数字');
+      if (ms < 0) throw new Error('wait 不能是负数');
+      totalWaitMs += ms;
+      if (totalWaitMs > MAX_WAIT_MS)
+        throw new Error(`wait 总等待超过 ${MAX_WAIT_MS/1000} 秒，可能是死循环`);
+      if (ms > 0) await sleep(ms); else await Promise.resolve();
+      continue;
+    }
+    if (op === OP.GET) { const url = pop(); push(await fetchUrl(url, 'GET', undefined)); continue; }
+    if (op === OP.POST) {
+      const body = pop(); const url = pop();
+      push(await fetchUrl(url, 'POST', stringifyValue(body))); continue;
+    }
+    switch (op) {
+      case OP.NOP: break;
+      case OP.HALT: done = true; break;
+      case OP.PUSH_NUM: push(arg); break;
+      case OP.PUSH_STR: push(arg); break;
+      case OP.PUSH_NULL: push(null); break;
+      case OP.PUSH_TRUE: push(true); break;
+      case OP.PUSH_FALSE: push(false); break;
+      case OP.PUSH_VAR: push(sharedVars[arg]); break;
+      case OP.STORE_VAR: sharedVars[arg] = pop(); break;
+      case OP.STORE_OUT: {
+        const v = pop();
+        if (v === null) term.innerHTML = '';
+        else outputValue(v);
+        break;
+      }
+      case OP.EGG: {
+        const d = document.createElement('div');
+        d.style.color = '#fc8';
+        d.textContent = arg === 0 ? '🙏 不客气！' : '🚀 冲！';
+        term.appendChild(d);
+        break;
+      }
+      case OP.DUP: { const v = pop(); push(v); push(v); break; }
+      case OP.POP: pop(); break;
+      case OP.ADD: { const r = pop(), l = pop(); push(
+        (typeof l === 'string' || typeof r === 'string') ? String(l)+String(r) : l+r); break; }
+      case OP.SUB: { const r = pop(), l = pop(); push(l-r); break; }
+      case OP.MUL: { const r = pop(), l = pop(); push(l*r); break; }
+      case OP.DIV: { const r = pop(), l = pop(); push(l/r); break; }
+      case OP.LT: { const r = pop(), l = pop(); push(l<r); break; }
+      case OP.LE: { const r = pop(), l = pop(); push(l<=r); break; }
+      case OP.GT: { const r = pop(), l = pop(); push(l>r); break; }
+      case OP.GE: { const r = pop(), l = pop(); push(l>=r); break; }
+      case OP.EQ: { const r = pop(), l = pop(); push(l===r); break; }
+      case OP.NE: { const r = pop(), l = pop(); push(l!==r); break; }
+      case OP.INTHE: {
+        const r = pop(), l = pop();
+        const str = (v) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null;
+        const rs = str(r), ls = str(l);
+        if (rs === null || ls === null) throw new Error('InThe 需要字符串或数字');
+        push(rs.includes(ls)); break;
+      }
+      case OP.LEN: {
+        const v = pop();
+        if (Array.isArray(v) || typeof v === 'string') push(v.length);
+        else throw new Error('len 需要数组或字符串');
+        break;
+      }
+      case OP.COMP: { const v = pop();
+        if (typeof v !== 'string') throw new Error('comp 需要字符串');
+        push(complement(v)); break; }
+      case OP.MUT: { const v = pop();
+        if (typeof v !== 'string') throw new Error('mut 需要字符串');
+        push(mutate(v)); break; }
+      case OP.REV: { const v = pop();
+        if (typeof v !== 'string') throw new Error('rev 需要字符串');
+        push(reverse(v)); break; }
+      case OP.JMP: pc = arg; break;
+      case OP.JZ: { const v = pop(); if (!v) pc = arg; break; }
+      case OP.JNZ: { const v = pop(); if (v) pc = arg; break; }
+      case OP.DO: { const v = pop(); await doRun(v); break; }
+      case OP.MAKE_ARR: {
+        const arr = [];
+        for (let i = 0; i < arg; i++) arr.unshift(pop());
+        push(arr); break;
+      }
+      case OP.ARR_GET: {
+        const idx = pop(), arr = pop();
+        if (!Array.isArray(arr)) throw new Error('索引目标必须是数组');
+        if (typeof idx !== 'number' || !Number.isInteger(idx))
+          throw new Error(`索引必须是整数，得到: ${JSON.stringify(idx)}`);
+        if (idx < 0 || idx >= arr.length)
+          throw new Error(`索引越界: ${idx}（长度 ${arr.length}）`);
+        push(arr[idx]); break;
+      }
+      case OP.ARR_SET: {
+        const val = pop(), idx = pop(), arr = pop();
+        if (!Array.isArray(arr)) throw new Error('索引目标必须是数组');
+        if (typeof idx !== 'number' || !Number.isInteger(idx))
+          throw new Error(`索引必须是整数，得到: ${JSON.stringify(idx)}`);
+        if (idx < 0 || idx >= arr.length)
+          throw new Error(`索引越界: ${idx}（长度 ${arr.length}）`);
+        arr[idx] = val; break;
+      }
+      case OP.CUT: {
+        const sep = pop(), src = pop();
+        if (typeof src !== 'string') throw new Error('cut 第一个参数必须是字符串');
+        if (typeof sep !== 'string') throw new Error('cut 第三个参数必须是字符串');
+        push(src.split(sep)); break;
+      }
+      case OP.READ_FILE: {
+        const filename = arg;
+        if (!(filename in filesMap)) throw new Error(`文件 "${filename}" 未加载`);
+        push(filesMap[filename]); break;
+      }
+      case OP.READ_VAR_OR_FILE: {
+        const filename = resolveFileName(arg, 'read');
+        if (!(filename in filesMap)) throw new Error(`文件 "${filename}" 未加载`);
+        push(filesMap[filename]); break;
+      }
+      case OP.WRITE_FILE: {
+        const val = pop();
+        filesMap[arg] = stringifyValue(val);
+        updateFilesInfo(); break;
+      }
+      case OP.WRITE_VAR_OR_FILE: {
+        const val = pop();
+        const filename = resolveFileName(arg, 'write');
+        filesMap[filename] = stringifyValue(val);
+        updateFilesInfo(); break;
+      }
+      default: throw new Error('未知指令 ' + op);
+    }
+  }
+}
+
+function hint(msg) {
+  const m1 = msg.match(/未定义变量 (\w+)/);
+  if (m1) return `💡 用 put <值> ${m1[1]} 先定义它`;
+  if (/期待 \)/.test(msg)) return '💡 括号可能没配对';
+  if (/期待 \]/.test(msg)) return '💡 方括号可能没配对';
+  if (/不能有空格/.test(msg)) return '💡 运算符/符号必须紧贴，不能夹空格';
+  if (/文件 "(.+)" 未加载/.test(msg)) {
+    const m = msg.match(/文件 "(.+)" 未加载/);
+    return `💡 在 file input 里选中 "${m[1]}"`;
+  }
+  if (/索引越界/.test(msg)) return '💡 索引从 0 开始，必须小于 len(x)';
+  if (/索引必须是整数/.test(msg)) return '💡 索引用变量或算式时必须算出来是整数（如 seg[fi]）';
+  if (/需要字符串/.test(msg)) return '💡 comp / mut / rev 只能用于字符串';
+  if (/wait 需要数字/.test(msg)) return '💡 wait 后面跟毫秒数：wait 1000 = 等 1 秒';
+  if (/wait 不能是负数/.test(msg)) return '💡 wait 0 是不等待，负数无意义';
+  if (/wait 总等待超过/.test(msg)) return '💡 每次 wait 累加，超过 30 秒会报错';
+  if (/只允许 https/.test(msg)) return '💡 get/post 只允许 https://，http:// 已被禁用';
+  if (/被拒绝/.test(msg)) return '💡 你在确认框里点了取消';
+  if (/HTTP (\d+)/.test(msg)) return '💡 服务器返回了非 2xx 状态码';
+  if (/请求过于频繁/.test(msg)) return '💡 每秒最多 5 个请求';
+  if (/总请求数超过/.test(msg)) return '💡 单次程序最多 50 个请求';
+  if (/响应超过/.test(msg)) return '💡 响应超过 1MB';
+  if (/超时/.test(msg)) return '💡 网络请求 10 秒内未响应';
+  return null;
+}
+
+function renderPul(state, lines) {
+  pulSvg.setAttribute('class', state);
+  pulBubble.setAttribute('class', state);
+  pulBubble.innerHTML = '';
+  for (const {text, cls} of lines) {
+    const d = document.createElement('div');
+    d.className = 'line' + (cls ? ' ' + cls : '');
+    d.textContent = text;
+    pulBubble.appendChild(d);
+  }
+}
+
+async function main() {
+  term.innerHTML = '';
+  totalWaitMs = 0;
+  resetNetState();
+  pulSvg.setAttribute('class', 'running');
+  pulBubble.setAttribute('class', 'idle');
+  pulBubble.innerHTML = '<div class="line">🐙 Pul: 搬运中…</div>';
+  startPackageAnimation();
+  await sleep(300);
+  const src = document.getElementById('src').value;
+  try {
+    const tokens = tokenize(src);
+    const ast = parse(tokens);
+    const program = compile(ast);
+    const sharedVars = {};
+    doDepth = 0;
+    await runProgram(program, sharedVars);
+    renderPul('happy', [{text: '🐙 Pul: 跑完了 ✓', cls: 'ok'}]);
+  } catch (e) {
+    const lines = [{text: '🐙 Pul: ' + e.message, cls: 'err'}];
+    const h = hint(e.message);
+    if (h) lines.push({text: h, cls: 'hint'});
+    renderPul('error', lines);
+    document.getElementById('promptLine').classList.remove('active');
+  }
+}
+</script>
+</body>
+</html>
